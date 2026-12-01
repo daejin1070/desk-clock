@@ -38,16 +38,11 @@ canvas{display:block}
 #pomo{flex:1 1 50%;display:flex;align-items:center;justify-content:center;padding:0 2vw}
 .ring{width:34vh;height:34vh;flex:0 0 auto}
 #pc{width:100%;height:100%}
-.controls{margin-left:3vw;display:flex;flex-direction:column;align-items:flex-start}
-.controls button{margin:5px 0;min-width:130px}
-#pomo.focus #pstart{border-color:var(--focus);color:var(--focus)}
-#pomo.short #pstart{border-color:var(--short);color:var(--short)}
-#pomo.long #pstart{border-color:var(--long);color:var(--long)}
-.dots{margin-top:12px;height:10px}
-.dots span{display:inline-block;width:8px;height:8px;border-radius:50%;background:#1a2640;margin-right:7px}
-#pomo.focus .dots span.on{background:var(--focus)}
-#pomo.short .dots span.on{background:var(--short)}
-#pomo.long .dots span.on{background:var(--long)}
+.controls{margin-left:3vw;display:flex;flex-direction:column;align-items:stretch}
+.controls button{margin:7px 0;min-width:220px;min-height:72px;font-size:24px;letter-spacing:.14em;border-width:2px;border-color:#26344f;border-radius:10px}
+.controls button[disabled]{opacity:.28}
+#pstart{border-color:var(--focus);color:var(--focus)}
+#pstart:active{background:rgba(242,176,74,.15)}
 
 #agenda{flex:1 1 50%;padding:0 2vw;min-width:0;align-self:center}
 #agenda h2{font-size:14px;font-weight:400;letter-spacing:.2em;color:var(--muted);margin:0 0 10px}
@@ -127,9 +122,8 @@ input,select{font:inherit;font-size:16px;color:var(--ink);background:var(--field
 <div class="ring"><canvas id="pc"></canvas></div>
 <div class="controls">
 <button id="pstart">Start</button>
+<button id="pstop">Stop</button>
 <button id="preset">Reset</button>
-<button id="pskip">Skip</button>
-<div class="dots" id="pdots"></div>
 </div>
 </section>
 <section id="agenda">
@@ -192,18 +186,6 @@ input,select{font:inherit;font-size:16px;color:var(--ink);background:var(--field
 </section>
 
 <section>
-<h3>Pomodoro</h3>
-<div class="grid">
-<label>Focus (minutes)<input type="number" inputmode="numeric" min="1" max="180" data-key="focus"></label>
-<label>Short break<input type="number" inputmode="numeric" min="1" max="60" data-key="short"></label>
-<label>Long break<input type="number" inputmode="numeric" min="1" max="90" data-key="long"></label>
-<label>Long break after<input type="number" inputmode="numeric" min="1" max="12" data-key="longEvery"></label>
-</div>
-<label class="check"><input type="checkbox" data-key="autoNext">Start the next session automatically</label>
-<div class="btnrow"><button id="p-resetcount">Reset session count</button></div>
-</section>
-
-<section>
 <h3>Display</h3>
 <label class="check"><input type="checkbox" data-key="h24">24-hour clock</label>
 <label class="check"><input type="checkbox" data-key="showSec">Show seconds</label>
@@ -247,13 +229,14 @@ var MSHORT=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','D
 var ICSDAY=['SU','MO','TU','WE','TH','FR','SA'];
 var REPEAT_LABEL={none:'Once',daily:'Every day',weekdays:'Weekdays',weekly:'Every week'};
 
-var DEF={h24:false,showSec:true,focus:25,short:5,long:15,longEvery:4,autoNext:true,
+var DEF={h24:false,showSec:true,
 nightStart:'22:00',nightEnd:'07:00',nightLevel:0.6,shift:12,swap:true};
 var S=Object.assign({},DEF,load('dc.settings',{}));
 var events=load('dc.events',[]); if(!Array.isArray(events))events=[];
 var fired=load('dc.fired',{})||{};
 var P=load('dc.pomo',null);
-if(!P||!P.phase)P={phase:'focus',running:false,endAt:0,remaining:S.focus*60000,done:0};
+var FOCUS_MS=25*60000;
+if(!P||P.phase!=='focus'||!(P.remaining<=FOCUS_MS))P={phase:'focus',running:false,endAt:0,remaining:FOCUS_MS};
 
 var stage=$('stage'), row=$('row'), dimEl=$('dim'), pomoEl=$('pomo');
 var sheetOpen=false, alerts=[], rechimeAt=0, wakeUntil=0, curDim=-1, lastShift=0,
@@ -501,52 +484,36 @@ $('a-dismiss').addEventListener('click',function(){
 alerts=[]; rechimeAt=0; $('alert').classList.add('hidden'); refresh();
 });
 
-/* ---------- pomodoro ---------- */
-function dur(ph){return (ph==='focus'?S.focus:ph==='short'?S.short:S.long)*60000;}
-function pomoAdvance(completed,n){
-if(P.phase==='focus'){
-if(completed)P.done++;
-P.phase=(completed&&P.done%S.longEvery===0)?'long':'short';
-}else{P.phase='focus';}
-P.remaining=dur(P.phase);
-if(completed&&S.autoNext){P.running=true;P.endAt=n+P.remaining;}
-else{P.running=false;}
-savePomo();
-}
+/* ---------- pomodoro (25-minute focus only) ---------- */
+function pomoReset(){P.phase='focus';P.running=false;P.endAt=0;P.remaining=FOCUS_MS;savePomo();}
 function renderPomo(n){
-var total=dur(P.phase);
 var rem=P.running?Math.max(0,P.endAt-n):P.remaining;
 var secs=Math.ceil(rem/1000);
-var frac=Math.max(0,Math.min(1,rem/total));
-var label=P.phase==='focus'?'Focus':P.phase==='short'?'Short break':'Long break';
-var pk=secs+'|'+P.phase+'|'+Math.round(frac*60)+'|'+P.running;
+var frac=Math.max(0,Math.min(1,rem/FOCUS_MS));
+var pk=secs+'|'+Math.round(frac*60)+'|'+P.running;
 if(pk!==lastPomoKey){
 lastPomoKey=pk;
-drawPomo(Math.floor(secs/60)+':'+pad2(secs%60),label,frac,COL[P.phase],!P.running);
+drawPomo(Math.floor(secs/60)+':'+pad2(secs%60),'Focus',frac,COL.focus,!P.running);
 }
-pomoEl.className=P.phase+(P.running?'':' idle');
-$('pstart').textContent=P.running?'Pause':(rem>0&&rem<total?'Resume':'Start');
-var every=Math.max(1,S.longEvery|0), filled=P.done%every;
-if(P.phase==='long'&&P.done>0&&filled===0)filled=every;
-var dk=every+'/'+filled;
-if(dk!==lastDotsKey){
-lastDotsKey=dk;
-var h='';
-for(var i=0;i<every;i++)h+='<span'+(i<filled?' class="on"':'')+'></span>';
-$('pdots').innerHTML=h;
-}
+$('pstart').disabled=P.running;
+$('pstop').disabled=!P.running;
+$('preset').disabled=!P.running&&P.remaining>=FOCUS_MS;
 }
 $('pstart').addEventListener('click',function(){
 var n=Date.now();
-if(P.running){P.remaining=Math.max(0,P.endAt-n);P.running=false;}
-else{if(!(P.remaining>0))P.remaining=dur(P.phase);P.endAt=n+P.remaining;P.running=true;}
+if(P.running)return;
+if(!(P.remaining>0))P.remaining=FOCUS_MS;
+P.endAt=n+P.remaining; P.running=true;
+savePomo(); renderPomo(n);
+});
+$('pstop').addEventListener('click',function(){
+var n=Date.now();
+if(!P.running)return;
+P.remaining=Math.max(0,P.endAt-n); P.running=false;
 savePomo(); renderPomo(n);
 });
 $('preset').addEventListener('click',function(){
-P.running=false; P.remaining=dur(P.phase); savePomo(); renderPomo(Date.now());
-});
-$('pskip').addEventListener('click',function(){
-pomoAdvance(false,Date.now()); renderPomo(Date.now());
+pomoReset(); renderPomo(Date.now());
 });
 
 /* ---------- sound ---------- */
@@ -618,8 +585,8 @@ function tick(){
 var now=new Date(), n=now.getTime();
 renderClock(now);
 if(P.running&&n>=P.endAt){
-chime(P.phase==='focus'?'focus':'break'); flash();
-pomoAdvance(true,n);
+chime('focus'); flash();
+pomoReset();
 }
 renderPomo(n);
 var m=now.getMinutes();
@@ -710,11 +677,8 @@ if(window.confirm('Delete all '+events.length+' reminders?')){
 events=[]; fired={}; saveEvents(); save('dc.fired',fired); renderEventList(); lastAgendaKey='';
 }
 });
-$('p-resetcount').addEventListener('click',function(){
-P.done=0; P.phase='focus'; P.running=false; P.remaining=dur('focus'); savePomo(); lastDotsKey=''; lastPomoKey=''; renderPomo(Date.now());
-});
 
-/* bind display & pomodoro settings */
+/* bind display settings */
 Array.prototype.forEach.call(document.querySelectorAll('[data-key]'),function(el){
 var k=el.getAttribute('data-key');
 if(el.type==='checkbox')el.checked=!!S[k]; else el.value=String(S[k]);
@@ -726,7 +690,6 @@ else if(el.getAttribute('data-num'))v=parseFloat(el.value);
 else v=el.value;
 if((k==='nightStart'||k==='nightEnd')&&!v){el.value=S[k];return;}
 S[k]=v; saveSettings();
-if((k==='focus'||k==='short'||k==='long')&&!P.running){P.remaining=dur(P.phase);savePomo();}
 if(k==='shift')lastShift=0;
 lastDotsKey=''; lastClockKey=''; lastPomoKey='';
 });
